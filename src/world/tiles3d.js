@@ -344,6 +344,48 @@ const REFUSAL_REST_MS = 8000;
  */
 const CONNECT_TIMEOUT_MS = 15000;
 
+/**
+ * The scan's water, as the ground's own sea is shaded. See Tiles3D.wetten.
+ *
+ * World y is height above sea level here, as it is for the ground (whose
+ * water block reads `vHeight = worldPos.y`), and the scan's datum lift lives on
+ * the group, so it is in modelMatrix and already applied. The surface normal
+ * comes from screen derivatives: photogrammetry carries no normals worth the
+ * name, and a face is flat or it is not.
+ */
+const WATER_GLSL = /* glsl */ `
+  varying vec3 vTgWorld;
+  uniform vec3 uFogColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform float uNight;
+  vec3 tgWater(vec3 photo) {
+    vec3 n = normalize(cross(dFdx(vTgWorld), dFdy(vTgWorld)));
+    float level = 1.0 - smoothstep(1.0, 2.5, vTgWorld.y);
+    float upright = smoothstep(0.96, 0.995, abs(n.y));
+    // Only where the scan got the water wrong. A grey photograph of water is
+    // the failure; a blue or green one is the river as it was photographed,
+    // and that is better than anything drawn over it — the Hudson beside the
+    // East River in the same view is exactly that. Saturation tells them apart:
+    // the grey slab has next to none.
+    float hi = max(photo.r, max(photo.g, photo.b));
+    float lo = min(photo.r, min(photo.g, photo.b));
+    float saturation = hi > 0.0001 ? (hi - lo) / hi : 0.0;
+    float dull = 1.0 - smoothstep(0.14, 0.3, saturation);
+    float wet = level * upright * dull;
+    if (wet < 0.001) return photo;
+    vec3 view = normalize(cameraPosition - vTgWorld);
+    float facing = clamp(view.y, 0.0, 1.0);
+    float fresnel = 0.08 + 0.92 * pow(1.0 - facing, 5.0);
+    vec3 halfV = normalize(view + uSunDir);
+    float glint = pow(max(halfV.y, 0.0), 90.0);
+    vec3 body = mix(photo, vec3(0.07, 0.16, 0.22), 0.35);
+    vec3 surface = mix(body, uFogColor * 1.06, 0.18 + fresnel * 0.7);
+    surface += uSunColor * glint * 0.5 * (1.0 - uNight);
+    return mix(photo, surface, wet);
+  }
+`;
+
 /** A mesh's materials, however many it happens to have. */
 function asMaterials(material) {
   if (!material) return [];
@@ -429,11 +471,13 @@ async function fetchWithin(url, options = {}, timeout = CONNECT_TIMEOUT_MS) {
 const COVER_ZOOM = 16;
 
 export class Tiles3D {
-  constructor({ scene, frame, camera, renderer }) {
+  constructor({ scene, frame, camera, renderer, shared = null }) {
     this.scene = scene;
     this.frame = frame;
     this.camera = camera;
     this.renderer = renderer;
+    /** The sky's live uniforms (shaders.js createSharedUniforms), for the water. */
+    this.shared = shared;
     // Which ion asset to fly. Photogrammetry by default; the setting can point
     // at OpenStreetMap's buildings instead, or at anything in your own account.
     this.ionAsset = ION_ASSETS[settings.get('world3dAsset')] ?? ION_ASSET;
@@ -1288,6 +1332,7 @@ export class Tiles3D {
             for (const material of asMaterials(node.material)) {
               material.side = THREE.FrontSide;
               this.sharpen(material);
+              this.wetten(material);
             }
           }
         });
@@ -1307,6 +1352,47 @@ export class Tiles3D {
         release();
       },
     );
+  }
+
+  /**
+   * Shade the scan's water as water.
+   *
+   * Photogrammetry cannot reconstruct water: it moves between the photographs
+   * and mirrors the sky, so what comes back is a flat sheet at the waterline
+   * textured from whichever frames matched worst — dull grey, often darker
+   * than the ground either side. Over Manhattan the East River came out as a
+   * grey slab beside the photographed Hudson, and with the scan drawn the
+   * game's own water, which knows how to look like water, is never seen.
+   *
+   * So the scan's flat, grey surfaces at sea level get the same treatment the
+   * ground's sea does (shaders.js, the water block): the sky the surface
+   * reflects, which grows towards a grazing angle, and the sun's path across
+   * it. The photograph stays underneath, tinted a little towards deep water
+   * because a grey photograph of water is grey for want of light rather than
+   * because the water is grey. Water the scan photographed well — any real
+   * colour to it — is left as it is, and so is anything not flat or more than
+   * a couple of metres above the waterline: streets, roofs, piers, banks.
+   */
+  wetten(material) {
+    const shared = this.shared;
+    if (!shared || material.userData.wet) return;
+    material.userData.wet = true;
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uFogColor = shared.uFogColor;
+      shader.uniforms.uSunDir = shared.uSunDir;
+      shader.uniforms.uSunColor = shared.uSunColor;
+      shader.uniforms.uNight = shared.uNight;
+      shader.vertexShader = `varying vec3 vTgWorld;\n${shader.vertexShader}`.replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\n  vTgWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      );
+      shader.fragmentShader = `${WATER_GLSL}\n${shader.fragmentShader}`.replace(
+        '#include <opaque_fragment>',
+        'outgoingLight = tgWater(outgoingLight);\n  #include <opaque_fragment>',
+      );
+    };
+    material.customProgramCacheKey = () => 'tiles3d-wet';
+    material.needsUpdate = true;
   }
 
   /** How sharply textures may be sampled here: the preset, within the hardware. */

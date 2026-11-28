@@ -10284,6 +10284,48 @@ console.log('\na deploy has to actually reach the machine that asks for it');
   ok('and the first attempt adds nothing at all', join('./b.js?v=abc', 0) === './b.js?v=abc');
 }
 
+console.log('\nthe scan’s water is shaded as water');
+{
+  const { Tiles3D } = await import('../src/world/tiles3d.js');
+  const THREE = await import('../vendor/three/three.module.js');
+  const shared = { uFogColor: { value: 1 }, uSunDir: { value: 2 }, uSunColor: { value: 3 }, uNight: { value: 4 } };
+  const rig = Object.create(Tiles3D.prototype);
+  rig.shared = shared;
+  const material = new THREE.MeshBasicMaterial();
+  rig.wetten(material);
+  const shader = {
+    uniforms: {},
+    vertexShader: 'void main() {\n  #include <project_vertex>\n}',
+    fragmentShader: 'void main() {\n  vec3 outgoingLight = vec3(1.0);\n  #include <opaque_fragment>\n}',
+  };
+  material.onBeforeCompile(shader);
+  ok('the scan’s materials are given the sea’s sky and sun',
+    shader.uniforms.uFogColor === shared.uFogColor && shader.uniforms.uSunDir === shared.uSunDir
+    && shader.uniforms.uNight === shared.uNight);
+  ok('its world position is carried to the fragment',
+    /#include <project_vertex>\n\s*vTgWorld = \(modelMatrix \* vec4\(transformed, 1\.0\)\)\.xyz;/.test(shader.vertexShader));
+  ok('and the colour is passed through the water before it is written',
+    /outgoingLight = tgWater\(outgoingLight\);\n\s*#include <opaque_fragment>/.test(shader.fragmentShader)
+    && /vec3 tgWater\(vec3 photo\)/.test(shader.fragmentShader));
+  ok('only flat surfaces near sea level count as water',
+    /smoothstep\(1\.0, 2\.5, vTgWorld\.y\)/.test(shader.fragmentShader) && /smoothstep\(0\.96, 0\.995, abs\(n\.y\)\)/.test(shader.fragmentShader));
+  ok('and only where the photograph of it is grey, so well-photographed water is left alone',
+    /float dull = 1\.0 - smoothstep\(0\.14, 0\.3, saturation\);/.test(shader.fragmentShader)
+    && /float wet = level \* upright \* dull;/.test(shader.fragmentShader));
+  ok('with no GLSL reserved word used as a name', !/\bfloat (flat|smooth|sample|filter|input|output)\b/.test(shader.fragmentShader));
+  ok('one program for all of them', material.customProgramCacheKey() === 'tiles3d-wet');
+  const again = material.onBeforeCompile;
+  rig.wetten(material);
+  ok('and a material is only wetted once', material.onBeforeCompile === again);
+  const bare = Object.create(Tiles3D.prototype);
+  bare.shared = null;
+  const dry = new THREE.MeshBasicMaterial();
+  bare.wetten(dry);
+  ok('without the sky’s uniforms nothing is changed', !dry.userData.wet);
+  const gameSrc = readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
+  ok('the game hands the 3D layer its shared uniforms', /new module\.Tiles3D\(\{[\s\S]*?shared: this\.shared,[\s\S]*?\}\)/.test(gameSrc));
+}
+
 console.log('\ngiving up is not the same as covering it');
 {
   // traverse() returns "everything this subtree wants to draw is drawn", and a
