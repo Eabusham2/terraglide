@@ -357,20 +357,28 @@ const WATER_GLSL = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uNight;
+  uniform sampler2D uWaterMap;
+  uniform vec2 uWaterOrigin;
+  uniform float uWaterSpan;
+  uniform float uWaterReady;
   vec3 tgWater(vec3 photo) {
-    // Height alone decides it. The scan is lifted onto the ground's datum, so
-    // its rivers sit about a metre above sea level (Manhattan, measured) and
-    // move a metre or so with the tide in the photographs; anything above
-    // three metres is land.
+    // Where the water is comes from the map, not from the picture. The ground's
+    // own elevation knows a river from its banks — survey depths put the East
+    // River tens of metres below the datum and Queens above it — and it does
+    // not care where Google's tiles happen to join.
     //
-    // There used to be two more tests, and both drew lines. One kept only
-    // grey photographs, so that water the scan got right was left alone — but
-    // Google photographs a river in tiles, some grey and some teal, so every
-    // edge between the two kinds was a seam and the river was a patchwork of
-    // squares. The other kept only flat faces, measured from neighbouring
-    // pixels, and along every tile edge that measurement straddles two meshes
-    // and fails, leaving a thin grey line: the grid across the water.
-    float wet = 1.0 - smoothstep(2.0, 3.0, vTgWorld.y);
+    // Everything tried before this drew something. Height alone took in half of
+    // Queens, which the scan lays down within a few metres of the datum. A
+    // colour gate kept only grey photographs, and Google photographs a river in
+    // tiles, some grey and some teal, so every edge between the two kinds was a
+    // seam: a patchwork of squares. A flatness test measured from neighbouring
+    // pixels failed along every tile edge and left a thin grey grid. The map is
+    // smooth across all of that, and height still keeps bridges and piers dry.
+    vec2 uv = (vTgWorld.xz - uWaterOrigin) / uWaterSpan;
+    float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    float mapped = texture(uWaterMap, clamp(uv, 0.0, 1.0)).r * inside * smoothstep(0.0, 0.06, edge);
+    float wet = uWaterReady * mapped * (1.0 - smoothstep(3.0, 6.0, vTgWorld.y));
     if (wet < 0.001) return photo;
     vec3 view = normalize(cameraPosition - vTgWorld);
     float facing = clamp(view.y, 0.0, 1.0);
@@ -383,11 +391,30 @@ const WATER_GLSL = /* glsl */ `
     // haze than the ground's sea takes: from a few hundred metres up the
     // horizon colour reads as fog lying on the water, not sky reflected in it.
     vec3 body = mix(photo, vec3(0.021, 0.07, 0.08), 0.8);
-    vec3 surface = mix(body, uFogColor, fresnel * 0.35);
+    vec3 surface = mix(body, uFogColor, fresnel * 0.3);
     surface += uSunColor * glint * 0.5 * (1.0 - uNight);
     return mix(photo, surface, wet);
   }
 `;
+
+/** The water map: texels a side, metres across, and how it is swept. */
+const WATER_MAP = 192;
+const WATER_SPAN_M = 12000;
+const WATER_ROWS_PER_FRAME = 6;
+const WATER_RESWEEP_MS = 4000;
+/** How high measured ground may be and still be water; see seaFloor's margin. */
+const WATER_MARGIN_M = 0.5;
+
+/**
+ * One texel of the water map: 255 where the ground's heights say water, 0
+ * where they say land or say nothing yet. Unmeasured ground reads as sea
+ * level, so it has to be asked about first or every unloaded hill would be a
+ * lake — the same guard the sea sheet keeps.
+ */
+export function waterAt(elevation, nx, ny) {
+  if (!elevation.hasDataAt(nx, ny)) return 0;
+  return elevation.sampleNorm(nx, ny) <= WATER_MARGIN_M ? 255 : 0;
+}
 
 /** A mesh's materials, however many it happens to have. */
 function asMaterials(material) {
@@ -474,13 +501,33 @@ async function fetchWithin(url, options = {}, timeout = CONNECT_TIMEOUT_MS) {
 const COVER_ZOOM = 16;
 
 export class Tiles3D {
-  constructor({ scene, frame, camera, renderer, shared = null }) {
+  constructor({ scene, frame, camera, renderer, shared = null, elevation = null }) {
     this.scene = scene;
     this.frame = frame;
     this.camera = camera;
     this.renderer = renderer;
     /** The sky's live uniforms (shaders.js createSharedUniforms), for the water. */
     this.shared = shared;
+    /** The ground's heights, which say where the water is. See updateWaterMap. */
+    this.elevation = elevation;
+    this.water = {
+      texture: new THREE.DataTexture(new Uint8Array(WATER_MAP * WATER_MAP), WATER_MAP, WATER_MAP, THREE.RedFormat),
+      pending: new Uint8Array(WATER_MAP * WATER_MAP),
+      row: WATER_MAP,
+      origin: new THREE.Vector2(),
+      span: WATER_SPAN_M,
+      sweptAt: -Infinity,
+      uniforms: {
+        uWaterMap: { value: null },
+        uWaterOrigin: { value: new THREE.Vector2() },
+        uWaterSpan: { value: WATER_SPAN_M },
+        uWaterReady: { value: 0 },
+      },
+    };
+    this.water.texture.magFilter = THREE.LinearFilter;
+    this.water.texture.minFilter = THREE.LinearFilter;
+    this.water.texture.needsUpdate = true;
+    this.water.uniforms.uWaterMap.value = this.water.texture;
     // Which ion asset to fly. Photogrammetry by default; the setting can point
     // at OpenStreetMap's buildings instead, or at anything in your own account.
     this.ionAsset = ION_ASSETS[settings.get('world3dAsset')] ?? ION_ASSET;
@@ -572,6 +619,7 @@ export class Tiles3D {
     this._forward = new THREE.Vector3();
     this._matrix2 = new THREE.Vector3();
     this._ecefToLocal = new THREE.Matrix4();
+    this._waterNorm = { nx: 0, ny: 0 };
     /** Content wanted this frame but not yet loaded, in the order to fetch it. */
     this.wanted = [];
     this._anchorSerial = -1;
@@ -685,6 +733,45 @@ export class Tiles3D {
     }
   }
 
+  /**
+   * Keep a map of where the water is around the camera, for wetten's shader.
+   *
+   * Read from the ground's own heights a few rows a frame, the way the sea
+   * sheet's mask is (seaFloor.js), and published only when a sweep finishes,
+   * so the shader never sees half of one. A sweep starts again, centred on
+   * the camera, every few seconds — that picks up heights as they arrive —
+   * or at once after a teleport.
+   */
+  updateWaterMap(camera) {
+    const water = this.water;
+    const elevation = this.elevation;
+    if (!elevation || !camera) return;
+    if (water.row >= WATER_MAP) {
+      if (performance.now() - water.sweptAt < WATER_RESWEEP_MS) return;
+      water.origin.set(camera.position.x - water.span / 2, camera.position.z - water.span / 2);
+      water.row = 0;
+    }
+    const step = water.span / WATER_MAP;
+    const end = Math.min(WATER_MAP, water.row + WATER_ROWS_PER_FRAME);
+    for (let row = water.row; row < end; row++) {
+      const z = water.origin.y + (row + 0.5) * step;
+      for (let col = 0; col < WATER_MAP; col++) {
+        const x = water.origin.x + (col + 0.5) * step;
+        const { nx, ny } = this.frame.worldToNorm(x, z, this._waterNorm);
+        water.pending[row * WATER_MAP + col] = waterAt(elevation, nx, ny);
+      }
+    }
+    water.row = end;
+    if (water.row >= WATER_MAP) {
+      water.texture.image.data.set(water.pending);
+      water.texture.needsUpdate = true;
+      water.uniforms.uWaterOrigin.value.copy(water.origin);
+      water.uniforms.uWaterSpan.value = water.span;
+      water.uniforms.uWaterReady.value = 1;
+      water.sweptAt = performance.now();
+    }
+  }
+
   /** Auth headers, if this provider uses them rather than a query parameter. */
   headers() {
     return this.bearer ? { Authorization: `Bearer ${this.bearer}` } : undefined;
@@ -738,6 +825,10 @@ export class Tiles3D {
     // different number.
     this.clear();
     this.coverage.clear();
+    // The water map is in the old frame's metres too.
+    this.water.row = WATER_MAP;
+    this.water.sweptAt = -Infinity;
+    this.water.uniforms.uWaterReady.value = 0;
     this.datum = 0;
     this._datumAt = 0;
     this.datumSteady = 0;
@@ -765,6 +856,7 @@ export class Tiles3D {
     if (this.state !== 'ready' || !this.root) return;
 
     this.syncFrame();
+    this.updateWaterMap(camera);
 
     // A quality change has to reach the city you are already standing in, or
     // turning the setting up appears to do nothing until you fly somewhere new.
@@ -1372,8 +1464,9 @@ export class Tiles3D {
    * which grows towards a grazing angle, and the sun's path across it. The
    * photograph stays underneath, taken most of the way to the teal the scan
    * gets right where it gets it right, so a river is one water and not a
-   * patchwork of its tiles. Anything more than a few metres above the
-   * waterline — streets, roofs, piers — is untouched.
+   * patchwork of its tiles. Where the water is comes from the ground's own
+   * heights (updateWaterMap), not from the picture; land, and anything more
+   * than a few metres up — bridges, piers — is untouched.
    */
   wetten(material) {
     const shared = this.shared;
@@ -1384,6 +1477,7 @@ export class Tiles3D {
       shader.uniforms.uSunDir = shared.uSunDir;
       shader.uniforms.uSunColor = shared.uSunColor;
       shader.uniforms.uNight = shared.uNight;
+      Object.assign(shader.uniforms, this.water.uniforms);
       shader.vertexShader = `varying vec3 vTgWorld;\n${shader.vertexShader}`.replace(
         '#include <project_vertex>',
         '#include <project_vertex>\n  vTgWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',

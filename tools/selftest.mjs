@@ -10289,8 +10289,7 @@ console.log('\nthe scan’s water is shaded as water');
   const { Tiles3D } = await import('../src/world/tiles3d.js');
   const THREE = await import('../vendor/three/three.module.js');
   const shared = { uFogColor: { value: 1 }, uSunDir: { value: 2 }, uSunColor: { value: 3 }, uNight: { value: 4 } };
-  const rig = Object.create(Tiles3D.prototype);
-  rig.shared = shared;
+  const rig = new Tiles3D({ scene: { add() {} }, frame: null, camera: null, renderer: null, shared });
   const material = new THREE.MeshBasicMaterial();
   rig.wetten(material);
   const shader = {
@@ -10307,10 +10306,13 @@ console.log('\nthe scan’s water is shaded as water');
   ok('and the colour is passed through the water before it is written',
     /outgoingLight = tgWater\(outgoingLight\);\n\s*#include <opaque_fragment>/.test(shader.fragmentShader)
     && /vec3 tgWater\(vec3 photo\)/.test(shader.fragmentShader));
-  ok('water is whatever sits within a few metres of sea level',
-    /float wet = 1\.0 - smoothstep\(2\.0, 3\.0, vTgWorld\.y\);/.test(shader.fragmentShader));
-  ok('decided by height alone: no colour gate to make squares, no derivatives to draw a grid',
+  ok('water is where the map of the ground\u2019s heights says, and below a few metres',
+    /float wet = uWaterReady \* mapped \* \(1\.0 - smoothstep\(3\.0, 6\.0, vTgWorld\.y\)\);/.test(shader.fragmentShader)
+    && /texture\(uWaterMap, clamp\(uv, 0\.0, 1\.0\)\)\.r/.test(shader.fragmentShader));
+  ok('with no colour gate to make squares and no derivatives to draw a grid',
     !/saturation|dFdx|dFdy/.test(shader.fragmentShader));
+  ok('and the map\u2019s uniforms reach the shader', shader.uniforms.uWaterMap === rig.water.uniforms.uWaterMap
+    && shader.uniforms.uWaterReady === rig.water.uniforms.uWaterReady);
   ok('and all of it taken most of the way to one teal, so a river is one water',
     /vec3 body = mix\(photo, vec3\(0\.021, 0\.07, 0\.08\), 0\.8\);/.test(shader.fragmentShader));
   ok('with no GLSL reserved word used as a name', !/\bfloat (flat|smooth|sample|filter|input|output)\b/.test(shader.fragmentShader));
@@ -10324,7 +10326,35 @@ console.log('\nthe scan’s water is shaded as water');
   bare.wetten(dry);
   ok('without the sky’s uniforms nothing is changed', !dry.userData.wet);
   const gameSrc = readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
-  ok('the game hands the 3D layer its shared uniforms', /new module\.Tiles3D\(\{[\s\S]*?shared: this\.shared,[\s\S]*?\}\)/.test(gameSrc));
+  ok('the game hands the 3D layer its shared uniforms and its heights',
+    /new module\.Tiles3D\(\{[\s\S]*?shared: this\.shared,[\s\S]*?elevation: this\.elevation,[\s\S]*?\}\)/.test(gameSrc));
+
+  // The map itself. A river along x < 0, land beyond it, and ground nobody
+  // has measured yet in one corner.
+  const { waterAt } = await import('../src/world/tiles3d.js');
+  const field = {
+    hasDataAt: (nx, ny) => !(nx > 0.75 && ny > 0.75),
+    sampleNorm: (nx) => (nx < 0.5 ? -12 : 8),
+  };
+  ok('measured ground below the datum is water', waterAt(field, 0.2, 0.2) === 255);
+  ok('measured ground above it is land', waterAt(field, 0.6, 0.2) === 0);
+  ok('and unmeasured ground is not water, though it reads as sea level', waterAt({ hasDataAt: () => false, sampleNorm: () => 0 }, 0.6, 0.2) === 0);
+  const sweep = new Tiles3D({ scene: { add() {} }, frame: { worldToNorm: (x, z, out = {}) => { out.nx = (x + 6000) / 12000; out.ny = (z + 6000) / 12000; return out; } },
+    camera: null, renderer: null, shared, elevation: field });
+  const cam = { position: { x: 0, y: 400, z: 0 } };
+  let frames = 0;
+  while (sweep.water.uniforms.uWaterReady.value === 0 && frames < 200) { sweep.updateWaterMap(cam); frames++; }
+  const data = sweep.water.texture.image.data;
+  const size = Math.round(Math.sqrt(data.length));
+  ok(`the map is swept a few rows a frame and published whole  (${frames} frames)`,
+    frames > 10 && sweep.water.uniforms.uWaterReady.value === 1);
+  ok('with the river on one side and the land on the other',
+    data[10 * size + 5] === 255 && data[10 * size + size - 60] === 0);
+  ok('centred where the camera was', sweep.water.uniforms.uWaterOrigin.value.x === -6000 && sweep.water.uniforms.uWaterOrigin.value.y === -6000);
+  ok('and the unmeasured corner left dry', data[(size - 3) * size + (size - 3)] === 0);
+  const tilesSrc = readFileSync(new URL('../src/world/tiles3d.js', import.meta.url), 'utf8');
+  ok('a teleport throws the map away with the rest of the old frame',
+    /syncFrame\(\) \{[\s\S]*?this\.water\.uniforms\.uWaterReady\.value = 0;/.test(tilesSrc));
 }
 
 console.log('\ngiving up is not the same as covering it');

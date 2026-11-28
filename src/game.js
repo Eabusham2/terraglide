@@ -987,6 +987,7 @@ export class Game {
         camera: this.camera,
         renderer: this.renderer,
         shared: this.shared,
+        elevation: this.elevation,
       });
       await this.tiles3d.start();
       if (this.tiles3d.state === 'ready') this.toast('Photorealistic 3D connected');
