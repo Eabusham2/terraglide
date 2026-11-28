@@ -379,8 +379,12 @@ const WATER_GLSL = /* glsl */ `
     float fresnel = 0.08 + 0.92 * pow(1.0 - facing, 5.0);
     vec3 halfV = normalize(view + uSunDir);
     float glint = pow(max(halfV.y, 0.0), 90.0);
-    vec3 body = mix(photo, vec3(0.07, 0.16, 0.22), 0.35);
-    vec3 surface = mix(body, uFogColor * 1.06, 0.18 + fresnel * 0.7);
+    // Towards the colour the scan does get right elsewhere — the Hudson in the
+    // same view is about this teal — with less of the haze than the ground's
+    // sea takes: from a few hundred metres up the horizon colour reads as fog
+    // lying on the river rather than as sky reflected in it.
+    vec3 body = mix(photo, vec3(0.035, 0.14, 0.16), 0.7);
+    vec3 surface = mix(body, uFogColor, fresnel * 0.55);
     surface += uSunColor * glint * 0.5 * (1.0 - uNight);
     return mix(photo, surface, wet);
   }
@@ -1367,9 +1371,9 @@ export class Tiles3D {
    * So the scan's flat, grey surfaces at sea level get the same treatment the
    * ground's sea does (shaders.js, the water block): the sky the surface
    * reflects, which grows towards a grazing angle, and the sun's path across
-   * it. The photograph stays underneath, tinted a little towards deep water
-   * because a grey photograph of water is grey for want of light rather than
-   * because the water is grey. Water the scan photographed well — any real
+   * it. The photograph stays underneath, tinted towards the teal the scan
+   * gets right elsewhere, because a grey photograph of water is grey for want
+   * of light rather than because the water is grey. Water the scan photographed well — any real
    * colour to it — is left as it is, and so is anything not flat or more than
    * a couple of metres above the waterline: streets, roofs, piers, banks.
    */
