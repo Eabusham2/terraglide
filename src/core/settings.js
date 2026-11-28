@@ -93,6 +93,21 @@ export const DEFAULT_SETTINGS = {
    */
   seasonalSnow: true,
   /**
+   * Water shaded as water, wherever the picture gets it wrong.
+   *
+   * Two things, one switch. Over the scanned world, the rivers and bays the
+   * ground's own heights say are water get a surface — sky reflected towards a
+   * grazing angle, the sun's path across it — over the grey sheet
+   * photogrammetry leaves there, because water moves between the photographs
+   * and cannot be reconstructed. And the ground's own sea reflects at most six
+   * tenths of the horizon's colour rather than 0.85, which at a distance turned
+   * far bays into the sky's own colour: holes in the world, from the air.
+   *
+   * Off is exactly what was there before: the scan's photograph untouched, and
+   * the sea at 0.85.
+   */
+  waterShading: true,
+  /**
    * The scanned firework in your hand, in place of the five boxes.
    *
    * The rocket is the one thing on the character you look at from close up, so

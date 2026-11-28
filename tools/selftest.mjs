@@ -10357,6 +10357,55 @@ console.log('\nthe scan’s water is shaded as water');
     /syncFrame\(\) \{[\s\S]*?this\.water\.uniforms\.uWaterReady\.value = 0;/.test(tilesSrc));
 }
 
+console.log('\nRealistic water is one switch, on by default');
+{
+  const { Tiles3D } = await import('../src/world/tiles3d.js');
+  const { settings, DEFAULT_SETTINGS } = await import('../src/core/settings.js');
+  const { SEA_SKY_SHARE, createSharedUniforms } = await import('../src/world/shaders.js');
+  ok('on by default', DEFAULT_SETTINGS.waterShading === true);
+  const panelSrc = readFileSync(new URL('../src/ui/settingsPanel.js', import.meta.url), 'utf8');
+  ok('and in the settings panel as a toggle', /\{ key: 'waterShading', label: 'Realistic water', type: 'toggle'/.test(panelSrc));
+
+  // The scan's half: the map stands down, and comes back on its own.
+  const field = { hasDataAt: () => true, sampleNorm: (nx) => (nx < 0.5 ? -12 : 8) };
+  const frame = { worldToNorm: (x, z, out = {}) => { out.nx = (x + 6000) / 12000; out.ny = (z + 6000) / 12000; return out; } };
+  const shared = { uFogColor: { value: 1 }, uSunDir: { value: 2 }, uSunColor: { value: 3 }, uNight: { value: 4 } };
+  const rig = new Tiles3D({ scene: { add() {} }, frame, camera: null, renderer: null, shared, elevation: field });
+  const cam = { position: { x: 0, y: 400, z: 0 } };
+  const was = settings.get('waterShading');
+  settings.set('waterShading', true);
+  let frames = 0;
+  while (rig.water.uniforms.uWaterReady.value === 0 && frames < 200) { rig.updateWaterMap(cam); frames++; }
+  ok('on, the scan’s water map is swept and published', rig.water.uniforms.uWaterReady.value === 1);
+  settings.set('waterShading', false);
+  rig.updateWaterMap(cam);
+  ok('off, it is withdrawn at once, so every photograph comes back as it was', rig.water.uniforms.uWaterReady.value === 0);
+  let swept = false;
+  const before = rig.water.row;
+  for (let i = 0; i < 40; i++) rig.updateWaterMap(cam);
+  swept = rig.water.row !== before || rig.water.uniforms.uWaterReady.value !== 0;
+  ok('and no sweep runs while it is off', !swept);
+  settings.set('waterShading', true);
+  cam.position.x = 1500;
+  frames = 0;
+  while (rig.water.uniforms.uWaterReady.value === 0 && frames < 200) { rig.updateWaterMap(cam); frames++; }
+  ok(`on again, a fresh sweep starts straight away, round where you are now  (${frames} frames)`,
+    rig.water.uniforms.uWaterReady.value === 1 && frames <= 40 && rig.water.uniforms.uWaterOrigin.value.x === 1500 - 6000);
+
+  // The ground's half: how much sky the sea reflects.
+  ok('the sea reflects six tenths of the horizon with it on, 0.85 as before with it off',
+    SEA_SKY_SHARE.on === 0.6 && SEA_SKY_SHARE.off === 0.85 && createSharedUniforms().uSeaSkyShare.value === 0.6);
+  const shadersSrc = readFileSync(new URL('../src/world/shaders.js', import.meta.url), 'utf8');
+  ok('the ground’s water reads the share rather than a constant',
+    /uniform float uSeaSkyShare;/.test(shadersSrc)
+    && /vec3 surface = mix\(lit, uFogColor \* 1\.06, fresnel \* uSeaSkyShare\);/.test(shadersSrc)
+    && /uSeaSkyShare: shared\.uSeaSkyShare,/.test(shadersSrc));
+  const gameSrc = readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
+  ok('and the game sets it from the switch every frame',
+    /this\.shared\.uSeaSkyShare\.value = settings\.get\('waterShading'\) \? SEA_SKY_SHARE\.on : SEA_SKY_SHARE\.off;/.test(gameSrc));
+  settings.set('waterShading', was);
+}
+
 console.log('\ngiving up is not the same as covering it');
 {
   // traverse() returns "everything this subtree wants to draw is drawn", and a

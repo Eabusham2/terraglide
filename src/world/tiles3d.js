@@ -742,10 +742,20 @@ export class Tiles3D {
    * so the shader never sees half of one. A sweep starts again, centred on
    * the camera, every few seconds — that picks up heights as they arrive —
    * or at once after a teleport.
+   *
+   * With Realistic water off the map is withdrawn and no sweep runs, so the
+   * shader hands every photograph back as it came; turned on again, a fresh
+   * sweep starts around wherever you are by then.
    */
   updateWaterMap(camera) {
     const water = this.water;
     const elevation = this.elevation;
+    if (!settings.get('waterShading')) {
+      water.uniforms.uWaterReady.value = 0;
+      water.row = WATER_MAP;
+      water.sweptAt = -Infinity;
+      return;
+    }
     if (!elevation || !camera) return;
     if (water.row >= WATER_MAP) {
       if (performance.now() - water.sweptAt < WATER_RESWEEP_MS) return;
