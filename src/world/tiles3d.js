@@ -349,9 +349,7 @@ const CONNECT_TIMEOUT_MS = 15000;
  *
  * World y is height above sea level here, as it is for the ground (whose
  * water block reads `vHeight = worldPos.y`), and the scan's datum lift lives on
- * the group, so it is in modelMatrix and already applied. The surface normal
- * comes from screen derivatives: photogrammetry carries no normals worth the
- * name, and a face is flat or it is not.
+ * the group, so it is in modelMatrix and already applied.
  */
 const WATER_GLSL = /* glsl */ `
   varying vec3 vTgWorld;
@@ -360,31 +358,32 @@ const WATER_GLSL = /* glsl */ `
   uniform vec3 uSunColor;
   uniform float uNight;
   vec3 tgWater(vec3 photo) {
-    vec3 n = normalize(cross(dFdx(vTgWorld), dFdy(vTgWorld)));
-    float level = 1.0 - smoothstep(1.0, 2.5, vTgWorld.y);
-    float upright = smoothstep(0.96, 0.995, abs(n.y));
-    // Only where the scan got the water wrong. A grey photograph of water is
-    // the failure; a blue or green one is the river as it was photographed,
-    // and that is better than anything drawn over it — the Hudson beside the
-    // East River in the same view is exactly that. Saturation tells them apart:
-    // the grey slab has next to none.
-    float hi = max(photo.r, max(photo.g, photo.b));
-    float lo = min(photo.r, min(photo.g, photo.b));
-    float saturation = hi > 0.0001 ? (hi - lo) / hi : 0.0;
-    float dull = 1.0 - smoothstep(0.14, 0.3, saturation);
-    float wet = level * upright * dull;
+    // Height alone decides it. The scan is lifted onto the ground's datum, so
+    // its rivers sit about a metre above sea level (Manhattan, measured) and
+    // move a metre or so with the tide in the photographs; anything above
+    // three metres is land.
+    //
+    // There used to be two more tests, and both drew lines. One kept only
+    // grey photographs, so that water the scan got right was left alone — but
+    // Google photographs a river in tiles, some grey and some teal, so every
+    // edge between the two kinds was a seam and the river was a patchwork of
+    // squares. The other kept only flat faces, measured from neighbouring
+    // pixels, and along every tile edge that measurement straddles two meshes
+    // and fails, leaving a thin grey line: the grid across the water.
+    float wet = 1.0 - smoothstep(2.0, 3.0, vTgWorld.y);
     if (wet < 0.001) return photo;
     vec3 view = normalize(cameraPosition - vTgWorld);
     float facing = clamp(view.y, 0.0, 1.0);
     float fresnel = 0.08 + 0.92 * pow(1.0 - facing, 5.0);
     vec3 halfV = normalize(view + uSunDir);
     float glint = pow(max(halfV.y, 0.0), 90.0);
-    // Towards the colour the scan does get right elsewhere — the Hudson in the
-    // same view is about this teal — with less of the haze than the ground's
-    // sea takes: from a few hundred metres up the horizon colour reads as fog
-    // lying on the river rather than as sky reflected in it.
-    vec3 body = mix(photo, vec3(0.035, 0.14, 0.16), 0.7);
-    vec3 surface = mix(body, uFogColor, fresnel * 0.55);
+    // Most of the way to the dark teal the scan gets right where it gets it
+    // right, so all of the river is one water rather than its tiles; a fifth
+    // of the photograph stays for the wakes and the boats. And less of the
+    // haze than the ground's sea takes: from a few hundred metres up the
+    // horizon colour reads as fog lying on the water, not sky reflected in it.
+    vec3 body = mix(photo, vec3(0.021, 0.07, 0.08), 0.8);
+    vec3 surface = mix(body, uFogColor, fresnel * 0.35);
     surface += uSunColor * glint * 0.5 * (1.0 - uNight);
     return mix(photo, surface, wet);
   }
@@ -1368,14 +1367,13 @@ export class Tiles3D {
    * grey slab beside the photographed Hudson, and with the scan drawn the
    * game's own water, which knows how to look like water, is never seen.
    *
-   * So the scan's flat, grey surfaces at sea level get the same treatment the
-   * ground's sea does (shaders.js, the water block): the sky the surface
-   * reflects, which grows towards a grazing angle, and the sun's path across
-   * it. The photograph stays underneath, tinted towards the teal the scan
-   * gets right elsewhere, because a grey photograph of water is grey for want
-   * of light rather than because the water is grey. Water the scan photographed well — any real
-   * colour to it — is left as it is, and so is anything not flat or more than
-   * a couple of metres above the waterline: streets, roofs, piers, banks.
+   * So the scan's surfaces at sea level get the same treatment the ground's
+   * sea does (shaders.js, the water block): the sky the surface reflects,
+   * which grows towards a grazing angle, and the sun's path across it. The
+   * photograph stays underneath, taken most of the way to the teal the scan
+   * gets right where it gets it right, so a river is one water and not a
+   * patchwork of its tiles. Anything more than a few metres above the
+   * waterline — streets, roofs, piers — is untouched.
    */
   wetten(material) {
     const shared = this.shared;

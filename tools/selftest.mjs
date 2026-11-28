@@ -10307,11 +10307,12 @@ console.log('\nthe scan’s water is shaded as water');
   ok('and the colour is passed through the water before it is written',
     /outgoingLight = tgWater\(outgoingLight\);\n\s*#include <opaque_fragment>/.test(shader.fragmentShader)
     && /vec3 tgWater\(vec3 photo\)/.test(shader.fragmentShader));
-  ok('only flat surfaces near sea level count as water',
-    /smoothstep\(1\.0, 2\.5, vTgWorld\.y\)/.test(shader.fragmentShader) && /smoothstep\(0\.96, 0\.995, abs\(n\.y\)\)/.test(shader.fragmentShader));
-  ok('and only where the photograph of it is grey, so well-photographed water is left alone',
-    /float dull = 1\.0 - smoothstep\(0\.14, 0\.3, saturation\);/.test(shader.fragmentShader)
-    && /float wet = level \* upright \* dull;/.test(shader.fragmentShader));
+  ok('water is whatever sits within a few metres of sea level',
+    /float wet = 1\.0 - smoothstep\(2\.0, 3\.0, vTgWorld\.y\);/.test(shader.fragmentShader));
+  ok('decided by height alone: no colour gate to make squares, no derivatives to draw a grid',
+    !/saturation|dFdx|dFdy/.test(shader.fragmentShader));
+  ok('and all of it taken most of the way to one teal, so a river is one water',
+    /vec3 body = mix\(photo, vec3\(0\.021, 0\.07, 0\.08\), 0\.8\);/.test(shader.fragmentShader));
   ok('with no GLSL reserved word used as a name', !/\bfloat (flat|smooth|sample|filter|input|output)\b/.test(shader.fragmentShader));
   ok('one program for all of them', material.customProgramCacheKey() === 'tiles3d-wet');
   const again = material.onBeforeCompile;

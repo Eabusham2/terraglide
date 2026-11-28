@@ -637,7 +637,13 @@ ${CLOUD_SHADOW_ONLY_GLSL}
       // A broad lobe: wind roughens the surface, so the sun comes back as a
       // path across the water rather than as one point of light.
       float glint = pow(max(halfV.y, 0.0), 90.0);
-      vec3 surface = mix(lit, uFogColor * 1.06, fresnel * 0.85);
+      // Six tenths of the sky at most, not the 0.85 it was. Towards the horizon
+      // the fresnel term runs to one, and at 0.85 a bay twenty kilometres off
+      // came out the horizon's own colour: from the air, holes in the world
+      // where the sky showed through — measured over New York, with nothing
+      // missing behind them. The distance haze still fades them as it fades
+      // everything; this only stops the water doing it first.
+      vec3 surface = mix(lit, uFogColor * 1.06, fresnel * 0.6);
       surface += uSunColor * glint * 0.5 * (1.0 - uNight);
       // There used to be a depth tint here — deep water darkened and made
       // bluer, shallow water left alone — and it is the grid over the sea.
