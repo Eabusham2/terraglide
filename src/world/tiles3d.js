@@ -385,13 +385,14 @@ const WATER_GLSL = /* glsl */ `
     float fresnel = 0.08 + 0.92 * pow(1.0 - facing, 5.0);
     vec3 halfV = normalize(view + uSunDir);
     float glint = pow(max(halfV.y, 0.0), 90.0);
-    // Most of the way to the dark teal the scan gets right where it gets it
-    // right, so all of the river is one water rather than its tiles; a fifth
-    // of the photograph stays for the wakes and the boats. And less of the
+    // Most of the way to a deep blue-green, so all of the river is one water
+    // rather than its tiles, and blue enough to read as water through the
+    // distance haze, which greys everything; some of the photograph stays for
+    // the wakes and the boats. And less of the
     // haze than the ground's sea takes: from a few hundred metres up the
     // horizon colour reads as fog lying on the water, not sky reflected in it.
-    vec3 body = mix(photo, vec3(0.021, 0.07, 0.08), 0.8);
-    vec3 surface = mix(body, uFogColor, fresnel * 0.3);
+    vec3 body = mix(photo, vec3(0.010, 0.050, 0.085), 0.85);
+    vec3 surface = mix(body, uFogColor, fresnel * 0.25);
     surface += uSunColor * glint * 0.5 * (1.0 - uNight);
     return mix(photo, surface, wet);
   }

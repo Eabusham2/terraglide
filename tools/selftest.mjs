@@ -10313,8 +10313,8 @@ console.log('\nthe scan’s water is shaded as water');
     !/saturation|dFdx|dFdy/.test(shader.fragmentShader));
   ok('and the map\u2019s uniforms reach the shader', shader.uniforms.uWaterMap === rig.water.uniforms.uWaterMap
     && shader.uniforms.uWaterReady === rig.water.uniforms.uWaterReady);
-  ok('and all of it taken most of the way to one teal, so a river is one water',
-    /vec3 body = mix\(photo, vec3\(0\.021, 0\.07, 0\.08\), 0\.8\);/.test(shader.fragmentShader));
+  ok('and all of it taken most of the way to one deep blue-green, so a river is one water',
+    /vec3 body = mix\(photo, vec3\(0\.010, 0\.050, 0\.085\), 0\.85\);/.test(shader.fragmentShader));
   ok('with no GLSL reserved word used as a name', !/\bfloat (flat|smooth|sample|filter|input|output)\b/.test(shader.fragmentShader));
   ok('one program for all of them', material.customProgramCacheKey() === 'tiles3d-wet');
   const again = material.onBeforeCompile;
