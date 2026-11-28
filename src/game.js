@@ -38,7 +38,7 @@ import { createTileWorker } from './tiles/workerHost.js';
 import { Buildings } from './world/buildings.js';
 import { Panorama } from './world/panorama.js';
 import { pickRandomDestination } from './world/rtp.js';
-import { createSharedUniforms } from './world/shaders.js';
+import { createSharedUniforms, SEA_SKY_SHARE } from './world/shaders.js';
 import { EdgeWall } from './world/edgeWall.js';
 import { Beacons } from './world/beacons.js';
 import { SeaFloor } from './world/seaFloor.js';
@@ -1652,6 +1652,9 @@ export class Game {
     // canopy relief", so it governs woodland canopy relief. The scanned world
     // has its trees in the mesh already and gets none of it either way.
     this.shared.uWoodStrength.value = surveyed && !photoreal && settings.get('woodlandRelief') ? 1 : 0;
+    // Realistic water: how much sky the sea reflects. The scan's half of the
+    // same switch is in Tiles3D.updateWaterMap.
+    this.shared.uSeaSkyShare.value = settings.get('waterShading') ? SEA_SKY_SHARE.on : SEA_SKY_SHARE.off;
 
     if (surveyed) {
       this.panorama.update(

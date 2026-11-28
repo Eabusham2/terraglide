@@ -202,6 +202,8 @@ const TERRAIN_FRAG = /* glsl */ `
   uniform float uFogDensity;
   uniform float uFogEnabled;
   uniform float uSnowLine;
+  // How much of the horizon's colour the sea reflects at a grazing angle.
+  uniform float uSeaSkyShare;
   uniform float uHasTexture;
   // How much further away a stand-in counts as being, as log2 of the factor.
   // Nought for a square drawn as itself. See Terrain.show.
@@ -637,13 +639,13 @@ ${CLOUD_SHADOW_ONLY_GLSL}
       // A broad lobe: wind roughens the surface, so the sun comes back as a
       // path across the water rather than as one point of light.
       float glint = pow(max(halfV.y, 0.0), 90.0);
-      // Six tenths of the sky at most, not the 0.85 it was. Towards the horizon
+      // Six tenths of the sky at most (uSeaSkyShare), not the 0.85 it was. Towards the horizon
       // the fresnel term runs to one, and at 0.85 a bay twenty kilometres off
       // came out the horizon's own colour: from the air, holes in the world
       // where the sky showed through — measured over New York, with nothing
       // missing behind them. The distance haze still fades them as it fades
       // everything; this only stops the water doing it first.
-      vec3 surface = mix(lit, uFogColor * 1.06, fresnel * 0.6);
+      vec3 surface = mix(lit, uFogColor * 1.06, fresnel * uSeaSkyShare);
       surface += uSunColor * glint * 0.5 * (1.0 - uNight);
       // There used to be a depth tint here — deep water darkened and made
       // bluer, shallow water left alone — and it is the grid over the sea.
@@ -735,6 +737,7 @@ export function createTerrainMaterial(shared) {
       uFogDensity: shared.uFogDensity,
       uFogEnabled: shared.uFogEnabled,
       uSnowLine: shared.uSnowLine,
+      uSeaSkyShare: shared.uSeaSkyShare,
       uNight: shared.uNight,
       uCloudTime: shared.uCloudTime,
       uCloudCover: shared.uCloudCover,
@@ -763,6 +766,9 @@ export function createTerrainMaterial(shared) {
   });
 }
 
+/** The sea's sky share with Realistic water on and off. See uSeaSkyShare. */
+export const SEA_SKY_SHARE = Object.freeze({ on: 0.6, off: 0.85 });
+
 /** Shared uniforms every terrain tile reads from, updated once per frame. */
 export function createSharedUniforms() {
   return {
@@ -776,6 +782,12 @@ export function createSharedUniforms() {
     uFogDensity: { value: 1 / 26000 },
     uFogEnabled: { value: 1 },
     uSnowLine: { value: 2600 },
+    /**
+     * The most of the horizon's colour the sea reflects, towards a grazing
+     * angle. 0.6 with Realistic water on; 0.85, as it always was, with it off.
+     * The game sets it each frame from the setting.
+     */
+    uSeaSkyShare: { value: SEA_SKY_SHARE.on },
     uLatitude: { value: 0 },
     uHasRelief: { value: 0 },
     uNight: { value: 0 },
